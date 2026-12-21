@@ -3,78 +3,92 @@ package com.example.wiendashboard
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.ImageFormat
-import android.hardware.camera2.*
-import android.media.ImageReader
-import android.os.Handler
-import android.os.Looper
-import android.util.Size
+import android.graphics.SurfaceTexture
+import android.hardware.Camera
 import androidx.core.app.ActivityCompat
 import kotlin.math.abs
 
+@Suppress("DEPRECATION")
 class MotionDetector(
     private val context: Context,
     private val getSensitivity: () -> Int,
     private val onMotionDetected: () -> Unit
 ) {
-    private val handler = Handler(Looper.getMainLooper())
-    private var cameraDevice: CameraDevice? = null
-    private var imageReader: ImageReader? = null
+    private var camera: Camera? = null
+    private var dummyTexture: SurfaceTexture? = null
     private var lastFrame: ByteArray? = null
+    private var isStarting = false
 
     fun start() {
-        if (cameraDevice != null) return
+        if (camera != null || isStarting) return
         if (ActivityCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) return
+        isStarting = true
 
         try {
-            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-            val frontId = manager.cameraIdList.firstOrNull {
-                manager.getCameraCharacteristics(it).get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
-            } ?: manager.cameraIdList.firstOrNull() ?: return
-
-            val map = manager.getCameraCharacteristics(frontId).get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-            val chosenSize = map?.getOutputSizes(ImageFormat.YUV_420_888)?.minByOrNull { it.width * it.height } ?: Size(640, 480)
-
-            imageReader = ImageReader.newInstance(chosenSize.width, chosenSize.height, ImageFormat.YUV_420_888, 2).apply {
-                setOnImageAvailableListener({ reader ->
-                    val image = reader.acquireLatestImage() ?: return@setOnImageAvailableListener
-                    try {
-                        val buffer = image.planes[0].buffer
-                        val current = ByteArray(buffer.remaining()).also { buffer.get(it) }
-                        val threshold = getSensitivity()
-                        val step = (current.size / 4800).coerceAtLeast(4)
-
-                        lastFrame?.let { prev ->
-                            if (prev.size == current.size) {
-                                var diff = 0
-                                for (i in current.indices step step) {
-                                    if (abs((current[i].toInt() and 0xFF) - (prev[i].toInt() and 0xFF)) > threshold) diff++
-                                }
-                                if (diff > 60) onMotionDetected()
-                            }
-                        }
-                        lastFrame = current
-                    } finally {
-                        image.close()
-                    }
-                }, handler)
+            var frontId = 0
+            val info = Camera.CameraInfo()
+            for (i in 0 until Camera.getNumberOfCameras()) {
+                Camera.getCameraInfo(i, info)
+                if (info.facing == Camera.CameraInfo.CAMERA_FACING_FRONT) {
+                    frontId = i
+                    break
+                }
             }
 
-            manager.openCamera(frontId, object : CameraDevice.StateCallback() {
-                override fun onOpened(camera: CameraDevice) {
-                    cameraDevice = camera
-                    val surface = imageReader?.surface ?: return
-                    val req = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply { addTarget(surface) }
-                    camera.createCaptureSession(listOf(surface), object : CameraCaptureSession.StateCallback() {
-                        override fun onConfigured(session: CameraCaptureSession) {
-                            try { session.setRepeatingRequest(req.build(), null, handler) } catch (_: Exception) {}
+            val cam = Camera.open(frontId)
+            val params = cam.parameters
+            val smallest = params.supportedPreviewSizes.minByOrNull { it.width * it.height }
+            if (smallest != null) {
+                params.setPreviewSize(smallest.width, smallest.height)
+            }
+            cam.parameters = params
+
+            val texture = SurfaceTexture(10)
+            cam.setPreviewTexture(texture)
+
+            cam.setPreviewCallback { data, c ->
+                if (data == null) return@setPreviewCallback
+                val size = c.parameters.previewSize
+                val yLength = size.width * size.height
+                if (data.size < yLength) return@setPreviewCallback
+
+                val threshold = getSensitivity()
+                val step = (yLength / 3000).coerceAtLeast(4)
+
+                lastFrame?.let { prev ->
+                    if (prev.size == yLength) {
+                        var diff = 0
+                        for (i in 0 until yLength step step) {
+                            if (abs((data[i].toInt() and 0xFF) - (prev[i].toInt() and 0xFF)) > threshold) diff++
                         }
-                        override fun onConfigureFailed(session: CameraCaptureSession) {}
-                    }, handler)
+                        if (diff > 50) onMotionDetected()
+                    }
                 }
-                override fun onDisconnected(camera: CameraDevice) { camera.close(); cameraDevice = null }
-                override fun onError(camera: CameraDevice, error: Int) { camera.close(); cameraDevice = null }
-            }, handler)
+                if (lastFrame == null || lastFrame?.size != yLength) {
+                    lastFrame = ByteArray(yLength)
+                }
+                System.arraycopy(data, 0, lastFrame!!, 0, yLength)
+            }
+
+            cam.startPreview()
+            camera = cam
+            dummyTexture = texture
+        } catch (_: Exception) {
+            stop()
+        } finally {
+            isStarting = false
+        }
+    }
+
+    fun stop() {
+        try {
+            camera?.setPreviewCallback(null)
+            camera?.stopPreview()
+            camera?.release()
+            dummyTexture?.release()
         } catch (_: Exception) {}
+        camera = null
+        dummyTexture = null
+        isStarting = false
     }
 }
