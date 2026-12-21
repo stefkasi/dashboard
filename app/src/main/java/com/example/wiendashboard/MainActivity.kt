@@ -13,6 +13,7 @@ import android.view.WindowManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 
@@ -31,6 +32,18 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        Thread.setDefaultUncaughtExceptionHandler { _, throwable ->
+            runOnUiThread {
+                setContentView(TextView(this).apply {
+                    text = "Fehler: ${throwable.message}\n${throwable.stackTraceToString().take(400)}"
+                    setTextColor(Color.WHITE)
+                    setBackgroundColor(Color.RED)
+                    setPadding(30, 30, 30, 30)
+                })
+            }
+        }
+
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         hideSystemUI()
 
@@ -80,7 +93,7 @@ class MainActivity : AppCompatActivity() {
         if (ActivityCompat.checkSelfPermission(this, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), 100)
         } else {
-            motionDetector.start()
+            handler.postDelayed({ motionDetector.start() }, 500)
         }
         resetSleepTimer()
     }
@@ -88,7 +101,7 @@ class MainActivity : AppCompatActivity() {
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == 100 && grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
-            motionDetector.start()
+            handler.postDelayed({ motionDetector.start() }, 500)
         }
     }
 
@@ -109,7 +122,6 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemUI()
-        motionDetector.start()
     }
 
     private fun hideSystemUI() {
