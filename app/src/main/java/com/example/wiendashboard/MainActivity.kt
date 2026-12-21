@@ -41,7 +41,7 @@ class MainActivity : AppCompatActivity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             webViewClient = WebViewClient()
-            loadUrl("https://ai.studio")
+            loadUrl("https://hasis-abfahrten.ai.studio/")
         }
 
         // Schwarze Überlagerung, damit das Huawei-Display im Standby komplett schwarz wird
